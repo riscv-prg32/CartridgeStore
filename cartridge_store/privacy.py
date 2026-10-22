@@ -282,7 +282,12 @@ def register_privacy_routes(app: Flask, store: GameStore) -> None:
             "privacy_acknowledge_post",
             "auth_logout",
             "static",
+            "api_me",
         }:
+            if request.path.startswith("/api/"):
+                return jsonify({"ok": False, "code": "privacy_notice_required",
+                                "error": "Read and acknowledge the privacy notice first.",
+                                "acknowledge_url": url_for("privacy_acknowledge")}), 403
             return redirect(url_for("privacy_acknowledge", next=request.full_path))
 
     @app.after_request

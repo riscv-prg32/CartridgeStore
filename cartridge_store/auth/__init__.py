@@ -110,21 +110,29 @@ class Principal:
     email: str = ""
     external_provider: str | None = None
     groups: tuple[str, ...] = ()
+    account_username: str = ""
 
     @property
     def username(self) -> str:
-        return self.name
+        """The account's sign-in name, shared with the Construction Kit over SSO. Private to its owner."""
+        return self.account_username or self.name
 
     def as_dict(self) -> dict[str, Any]:
+        """The signed-in user's own view (/api/me): their account username and, apart, their public handle."""
         return {
             "id": self.id,
             "name": self.name,
-            "username": self.name,
+            "username": self.username,
+            "public_handle": self.name,
             "email": self.email,
             "role": self.role,
             "groups": list(self.groups),
             "authenticated": self.authenticated,
         }
+
+    def public_dict(self) -> dict[str, Any]:
+        """What other people may see: the public handle only, never the username or email."""
+        return {"name": self.name, "public_handle": self.name, "role": self.role, "authenticated": self.authenticated}
 
 
 ANONYMOUS = Principal(name="anonymous", role="reader", authenticated=False)
@@ -293,6 +301,7 @@ def principal_from_row(row: Any | None, *, token: str = "") -> Principal:
         authenticated=True,
         external_provider=row["external_provider"],
         groups=groups_for_user(int(row["id"])),
+        account_username=str(row["username"] or ""),
     )
 
 
@@ -797,6 +806,8 @@ def register_auth_routes(app: Flask) -> None:
             return None
         if request.is_json or request_token() or request.path in {"/auth/saml/acs", "/auth/sso/accept"}:
             return None
+        if request.path.startswith("/api/") and not session.get("user_id"):
+            return None     # no signed-in session to ride on: the route's own sign-in check answers 401
         supplied = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
         expected = session.get("csrf_token", "")
         if expected and supplied and hmac.compare_digest(str(expected), str(supplied)):

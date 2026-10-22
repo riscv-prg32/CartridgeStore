@@ -361,13 +361,15 @@ def register_sso_routes(app: Flask) -> None:
         session["user_id"] = principal.id
         session["role"] = principal.role
         session["authenticated_at"] = time.time()
-        if not current_app.config.get("TESTING"):
-            session["privacy_notice_pending"] = True
         target = request.form.get("next") or "/"
         if not target.startswith("/") or target.startswith("//"):
             target = "/"
-        if current_app.config.get("TESTING"):
+        from .privacy import PRIVACY_NOTICE_VERSION
+
+        seen = get_db().execute("SELECT privacy_notice_version FROM users WHERE id = ?", (principal.id,)).fetchone()
+        if current_app.config.get("TESTING") or (seen and seen["privacy_notice_version"] == PRIVACY_NOTICE_VERSION):
             return redirect(target)
+        session["privacy_notice_pending"] = True     # the Store's own notice, once per version
         return redirect(url_for("privacy_acknowledge", next=target))
 
     @app.context_processor
