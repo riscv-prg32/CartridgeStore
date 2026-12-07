@@ -189,8 +189,9 @@ Firmware page; see [Update the firmware over USB](firmware_flashing.md#api).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/firmware/releases` | List firmware releases with a valid `prg32-firmware-release-1.0` manifest |
-| `GET` | `/api/firmware/releases/<tag>/prg32-firmware.json` | Fetch one release manifest |
+| `GET` | `/api/firmware/releases` | List firmware releases with a valid `prg32-firmware-release-1.1` or `-1.0` manifest, with each profile's chip |
+| `GET` | `/api/firmware/releases/<tag>/prg32-firmware-1.1.json` | Fetch a release's format 1.1 manifest (every chip; since PRG32 `v1.9.0`) |
+| `GET` | `/api/firmware/releases/<tag>/prg32-firmware.json` | Fetch a release's format 1.0 manifest (ESP32-C6 only) |
 | `GET` | `/api/firmware/releases/<tag>/<file>.bin` | Fetch one flash part named in the manifest |
 
 ## Bundle Publish

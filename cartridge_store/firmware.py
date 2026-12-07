@@ -1,21 +1,29 @@
 """PRG32 firmware releases: list, cache, and serve them for flashing over USB.
 
-The contract is PRG32 docs/usage/firmware_releases.md (manifest format
-``prg32-firmware-release-1.0``) and docs/software/web_usb_deployment.md,
-"Firmware flashing". The browser side is static/js/firmware_flash.js.
+The contract is PRG32 docs/usage/firmware_releases.md (manifest formats
+``prg32-firmware-release-1.0`` and ``prg32-firmware-release-1.1``) and
+docs/software/web_usb_deployment.md, "Firmware flashing". The browser side is
+static/js/firmware_flash.js.
+
+Since PRG32 ``v1.9.0`` a release carries two manifests: ``prg32-firmware.json``
+(format 1.0, the ESP32-C6 profiles only, kept for older hosts) and
+``prg32-firmware-1.1.json`` (format 1.1, every profile, each with its own
+``chip`` and ``flash``). The Store reads the 1.1 manifest when a release has
+it, so the ESP32-P4 profile is offered too, and the 1.0 manifest otherwise.
 
 GitHub's release download servers send no CORS headers, so a page on this
 Store cannot read them directly. The Store therefore:
 
-1. asks the GitHub releases API which releases carry ``prg32-firmware.json``
+1. asks the GitHub releases API which releases carry one of those manifests
    (answers are kept in memory for ``FIRMWARE_LIST_TTL`` seconds);
 2. downloads a release's manifest and flash parts on first use into
    ``<DATA_DIR>/firmware/<tag>/``, checking every part against its SHA-256;
 3. serves them from its own origin under ``/api/firmware/``.
 
 An offline classroom can set ``PRG32_FIRMWARE_DIR`` to a folder with one
-sub-folder per release (``v1.8.0/prg32-firmware.json`` plus its parts); the
-Store then never contacts GitHub.
+sub-folder per release (``v1.9.0/prg32-firmware-1.1.json`` or
+``v1.8.0/prg32-firmware.json``, plus the parts); the Store then never contacts
+GitHub.
 
 Only file names listed in a validated manifest are ever fetched or served, and
 tags must look like release tags, so a request cannot reach other paths or
@@ -38,12 +46,20 @@ from typing import Any, Callable
 from flask import Flask, abort, current_app, jsonify, render_template, send_file
 
 RELEASE_FORMAT = "prg32-firmware-release-1.0"
+RELEASE_FORMAT_1_1 = "prg32-firmware-release-1.1"
 MANIFEST_NAME = "prg32-firmware.json"
+MANIFEST_1_1_NAME = "prg32-firmware-1.1.json"
+# Read first when a release has it: it lists every chip's profiles.
+MANIFEST_NAMES = (MANIFEST_1_1_NAME, MANIFEST_NAME)
+# The chips this Store offers, with the offset of each chip's bootloader (the
+# partition table and the application sit at 0x8000 and 0x10000 on both, PRG32
+# profiles/partitions_prg32.csv). Profiles for other chips are not offered.
+BOOTLOADER_OFFSETS = {"esp32c6": 0x0, "esp32p4": 0x2000}
 DEFAULT_REPO = "riscv-prg32/PRG32"
 USER_AGENT = "prg32-cartridge-store-firmware/1.0"
 TAG_PATTERN = re.compile(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$")
 FILE_PATTERN = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]*\.bin$")
-MAX_PART_BYTES = 4 * 1024 * 1024  # the ESP32-C6 flash is 4 MB
+MAX_PART_BYTES = 4 * 1024 * 1024  # larger than any part: the app partition is 2 MB
 MAX_MANIFEST_BYTES = 256 * 1024
 REQUIRED_ROLES = {"bootloader", "partition-table", "app"}
 
@@ -69,16 +85,30 @@ def http_fetch(url: str, accept: str) -> bytes:
 
 
 def validate_manifest(manifest: Any) -> dict:
-    """Check the parts of the manifest this Store and the page rely on."""
-    if not isinstance(manifest, dict) or manifest.get("format") != RELEASE_FORMAT:
-        raise FirmwareError(f"not a {RELEASE_FORMAT} manifest")
-    if manifest.get("chip") != "esp32c6":
+    """Check a format 1.0 or 1.1 manifest; return it with every profile's ``chip`` and ``flash``.
+
+    A 1.0 manifest names one chip and one flash setting for all its profiles; they are
+    copied into each profile, so the rest of the Store and the page read both formats
+    the same way. Profiles for a chip this Store cannot flash are left out (format 1.1
+    host rule); a manifest with no profile left is refused.
+    """
+    if not isinstance(manifest, dict) or manifest.get("format") not in (RELEASE_FORMAT, RELEASE_FORMAT_1_1):
+        raise FirmwareError(f"not a {RELEASE_FORMAT} or {RELEASE_FORMAT_1_1} manifest")
+    old_format = manifest["format"] == RELEASE_FORMAT
+    if old_format and manifest.get("chip") != "esp32c6":
         raise FirmwareError("the release is not for the ESP32-C6")
     profiles = manifest.get("profiles")
     if not isinstance(profiles, list) or not profiles:
         raise FirmwareError("the release lists no pin profiles")
+    offered = []
     for profile in profiles:
-        parts = profile.get("parts") if isinstance(profile, dict) else None
+        if not isinstance(profile, dict):
+            raise FirmwareError("a profile is not a JSON object")
+        chip = manifest.get("chip") if old_format else profile.get("chip")
+        flash = manifest.get("flash") if old_format else profile.get("flash")
+        if chip not in BOOTLOADER_OFFSETS:
+            continue
+        parts = profile.get("parts")
         if not isinstance(parts, list) or {part.get("role") for part in parts} != REQUIRED_ROLES:
             raise FirmwareError("a profile does not have bootloader, partition-table, and app parts")
         for part in parts:
@@ -89,13 +119,19 @@ def validate_manifest(manifest: Any) -> dict:
             offset = int(str(part.get("offset", "")), 0)
             if 0x9000 <= offset < 0x10000 or offset >= 0x210000:
                 raise FirmwareError("a part would overwrite settings or cartridges")
+            if part["role"] == "bootloader" and offset != BOOTLOADER_OFFSETS[chip]:
+                raise FirmwareError(f"the {chip} bootloader is not at 0x{BOOTLOADER_OFFSETS[chip]:x}")
             if not isinstance(part.get("size"), int) or not 0 < part["size"] <= MAX_PART_BYTES:
                 raise FirmwareError("a part has an invalid size")
-    return manifest
+        offered.append({**profile, "chip": chip, "flash": flash if isinstance(flash, dict) else {}})
+    if not offered:
+        raise FirmwareError("the release has no profile for a chip this Store can flash")
+    return {**manifest, "profiles": offered}
 
 
 def summary(tag: str, release: dict, manifest: dict) -> dict:
     """The fields the firmware page needs to offer a release."""
+    name = release.get("manifest", MANIFEST_NAME)
     return {
         "tag": tag,
         "name": release.get("name") or tag,
@@ -104,12 +140,14 @@ def summary(tag: str, release: dict, manifest: dict) -> dict:
         "version": manifest.get("version", tag),
         "abi": manifest.get("abi", {}),
         "esp_idf": manifest.get("esp_idf", ""),
+        "format": manifest.get("format", RELEASE_FORMAT),
+        "chips": sorted({profile["chip"] for profile in manifest["profiles"]}),
         "preserves": manifest.get("preserves", []),
         "profiles": [
-            {key: profile[key] for key in ("name", "description", "warning") if key in profile}
+            {key: profile[key] for key in ("name", "chip", "description", "warning", "note") if key in profile}
             for profile in manifest["profiles"]
         ],
-        "manifest_url": f"/api/firmware/releases/{tag}/{MANIFEST_NAME}",
+        "manifest_url": f"/api/firmware/releases/{tag}/{name}",
     }
 
 
@@ -130,12 +168,17 @@ class FirmwareReleases:
     # -- which releases exist -------------------------------------------------
 
     def releases(self) -> dict[str, dict]:
-        """Tag -> {name, published, prerelease, assets: {file name: URL}}, newest first."""
+        """Tag -> {name, published, prerelease, manifest, assets: {file name: URL}}, newest first.
+
+        ``manifest`` is the manifest file the Store reads: the 1.1 one when the release has it.
+        """
         if self.local_dir is not None:
             found = {}
             for folder in sorted(self.local_dir.iterdir(), reverse=True) if self.local_dir.is_dir() else []:
-                if TAG_PATTERN.match(folder.name) and (folder / MANIFEST_NAME).is_file():
-                    found[folder.name] = {"name": folder.name, "published": "", "prerelease": False, "assets": {}}
+                names = [name for name in MANIFEST_NAMES if (folder / name).is_file()]
+                if TAG_PATTERN.match(folder.name) and names:
+                    found[folder.name] = {"name": folder.name, "published": "", "prerelease": False,
+                                          "manifest": names[0], "assets": {}}
             return found
         with self.lock:
             if self.listed and time.monotonic() - self.listed_at < self.list_ttl:
@@ -146,12 +189,14 @@ class FirmwareReleases:
         for release in data if isinstance(data, list) else []:
             tag = str(release.get("tag_name", ""))
             assets = {asset.get("name"): asset.get("browser_download_url") for asset in release.get("assets", [])}
-            if release.get("draft") or not TAG_PATTERN.match(tag) or MANIFEST_NAME not in assets:
+            names = [name for name in MANIFEST_NAMES if name in assets]
+            if release.get("draft") or not TAG_PATTERN.match(tag) or not names:
                 continue
             found[tag] = {
                 "name": release.get("name") or tag,
                 "published": str(release.get("published_at") or "")[:10],
                 "prerelease": bool(release.get("prerelease")),
+                "manifest": names[0],
                 "assets": assets,
             }
         with self.lock:
@@ -170,11 +215,17 @@ class FirmwareReleases:
             return self.local_dir / tag
         return self.cache_dir / tag
 
-    def manifest(self, tag: str) -> dict:
+    def manifest(self, tag: str, name: str | None = None) -> dict:
+        """The release's checked manifest: ``name``, or the one the Store reads (1.1 first)."""
         release = self.release(tag)
-        path = self.folder(tag) / MANIFEST_NAME
+        name = name or release["manifest"]
+        if name not in MANIFEST_NAMES:
+            raise KeyError(name)
+        path = self.folder(tag) / name
         if not path.is_file():
-            data = self.fetcher(release["assets"][MANIFEST_NAME], "application/octet-stream")
+            if self.local_dir is not None or name not in release["assets"]:
+                raise KeyError(name)
+            data = self.fetcher(release["assets"][name], "application/octet-stream")
             if len(data) > MAX_MANIFEST_BYTES:
                 raise FirmwareError("the release manifest is too large")
             validate_manifest(json.loads(data))
@@ -244,15 +295,17 @@ def register_firmware_routes(app: Flask) -> None:
     @app.get("/api/firmware/releases")
     def firmware_release_list():
         try:
-            return jsonify({"format": RELEASE_FORMAT, "repository": releases.repo,
+            return jsonify({"format": RELEASE_FORMAT, "formats": [RELEASE_FORMAT, RELEASE_FORMAT_1_1],
+                            "chips": sorted(BOOTLOADER_OFFSETS), "repository": releases.repo,
                             "releases": releases.summaries()})
         except (FirmwareError, ValueError) as exc:
             return jsonify({"error": str(exc), "releases": []}), 502
 
-    @app.get(f"/api/firmware/releases/<tag>/{MANIFEST_NAME}")
-    def firmware_release_manifest(tag: str):
+    @app.get(f"/api/firmware/releases/<tag>/{MANIFEST_NAME}", defaults={"name": MANIFEST_NAME})
+    @app.get(f"/api/firmware/releases/<tag>/{MANIFEST_1_1_NAME}", defaults={"name": MANIFEST_1_1_NAME})
+    def firmware_release_manifest(tag: str, name: str):
         try:
-            return jsonify(releases.manifest(tag))
+            return jsonify(releases.manifest(tag, name))
         except KeyError:
             abort(404)
         except (FirmwareError, ValueError) as exc:

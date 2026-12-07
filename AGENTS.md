@@ -93,7 +93,10 @@ instead of replacing existing ones.
 ## Firmware Flashing
 
 - `/firmware` follows PRG32 `docs/usage/firmware_releases.md`
-  (`prg32-firmware-release-1.0`): verify every part's SHA-256, write each part
+  (`prg32-firmware-release-1.1`, read first, and `-1.0`): offer only the
+  chips in `BOOTLOADER_OFFSETS` (`esp32c6`, `esp32p4`), check the board's chip
+  against the profile's, write with the flash settings `keep`, show a
+  profile's `note`, verify every part's SHA-256, write each part
   at its own offset, never erase NVS, cartridges or scores without the
   explicit full-erase choice, and show a profile's `warning`.
 - Serve only files named in a validated manifest; never let the browser fetch

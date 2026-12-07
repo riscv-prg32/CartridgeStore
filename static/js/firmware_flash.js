@@ -1,6 +1,6 @@
-// Write a PRG32 firmware release onto an ESP32-C6 over USB (Web Serial).
-// Contract: PRG32 docs/usage/firmware_releases.md (prg32-firmware-release-1.0)
-// and docs/software/web_usb_deployment.md, "Firmware flashing".
+// Write a PRG32 firmware release onto an ESP32-C6 or ESP32-P4 over USB (Web Serial).
+// Contract: PRG32 docs/usage/firmware_releases.md (prg32-firmware-release-1.0
+// and -1.1) and docs/software/web_usb_deployment.md, "Firmware flashing".
 //
 // The release files come from this Store (/api/firmware/...), which fetches
 // them from GitHub, so the page never contacts another site. The page talks to
@@ -8,10 +8,26 @@
 // reset into the bootloader and back: this file never changes DTR or RTS.
 import { ESPLoader, Transport } from '/static/vendor/esptool-js/esptool-0.6.1.js';
 
-const RELEASE_FORMAT = 'prg32-firmware-release-1.0';
+const RELEASE_FORMATS = ['prg32-firmware-release-1.0', 'prg32-firmware-release-1.1'];
 const REQUIRED_ROLES = ['bootloader', 'partition-table', 'app'];
-const ESPRESSIF_USB = { usbVendorId: 0x303a, usbProductId: 0x1001 };
 const BAUD_RATE = 460800;
+
+// The chips this page writes. A format 1.1 manifest gives each profile its own chip; a
+// format 1.0 manifest is always esp32c6. `usb` is the USB device the browser offers in its
+// port chooser: the ESP32-C6's own USB Serial/JTAG, and the WCH CH343 USB-UART bridge of
+// the ESP32-P4 DEV-KIT (PRG32 docs/usage/esp32p4.md). `bootloader` is where the chip's ROM
+// looks for the second-stage bootloader.
+const CHIPS = {
+  esp32c6: { label: 'ESP32-C6', usb: [{ usbVendorId: 0x303a, usbProductId: 0x1001 }], bootloader: 0x0,
+    connector: 'the USB connector (not UART)' },
+  esp32p4: { label: 'ESP32-P4', usb: [{ usbVendorId: 0x1a86, usbProductId: 0x55d3 }], bootloader: 0x2000,
+    connector: 'the DEV-KIT\'s USB-UART connector' }
+};
+
+// A profile's chip: its own (format 1.1) or the manifest's (format 1.0).
+function profileChip(manifest, profile) {
+  return profile.chip || manifest.chip;
+}
 
 const panel = document.getElementById('firmwareFlash');
 let releases = [];
@@ -72,8 +88,14 @@ function showProfile() {
     return;
   }
   const abi = release.abi || {};
+  const chip = CHIPS[profile.chip || 'esp32c6'];
   element('firmwareDetails').textContent = release.version + ' (published ' + (release.published || 'unknown')
-    + ', cartridge ABI ' + abi.major + '.' + abi.minor + '): ' + (profile.description || profile.name) + '.';
+    + ', cartridge ABI ' + abi.major + '.' + abi.minor + '): ' + (profile.description || profile.name)
+    + '. Connect ' + chip.connector + ' of the ' + chip.label + ' board.';
+  // A note is shown without asking for confirmation; a warning asks (format 1.1 host rules).
+  const note = element('firmwareNote');
+  note.textContent = profile.note ? 'Note: ' + profile.note : '';
+  note.hidden = !profile.note;
   warning.textContent = profile.warning ? 'Warning: ' + profile.warning : '';
   warning.hidden = !profile.warning;
   ready();
@@ -86,7 +108,7 @@ function fillProfiles() {
   for (const profile of (release ? release.profiles : [])) {
     const option = document.createElement('option');
     option.value = profile.name;
-    option.textContent = profile.name;
+    option.textContent = profile.name + ' (' + CHIPS[profile.chip || 'esp32c6'].label + ')';
     select.append(option);
   }
   select.disabled = !release;
@@ -124,19 +146,26 @@ async function releaseFiles(release, profileName) {
   const response = await fetch(release.manifest_url, { cache: 'no-store', credentials: 'same-origin' });
   if (!response.ok) throw new Error('The release manifest could not be downloaded (' + response.status + ').');
   const manifest = await response.json();
-  if (manifest.format !== RELEASE_FORMAT || manifest.chip !== 'esp32c6') {
-    throw new Error('This release is not a ' + RELEASE_FORMAT + ' ESP32-C6 release. Nothing was written.');
+  if (!RELEASE_FORMATS.includes(manifest.format)) {
+    throw new Error('This release manifest is not in a format this page reads (' + RELEASE_FORMATS.join(', ')
+      + '). Nothing was written.');
   }
   const profile = (manifest.profiles || []).find(item => item.name === profileName);
   const parts = profile ? profile.parts : [];
   if (!profile || REQUIRED_ROLES.some(role => !parts.find(part => part.role === role))) {
     throw new Error('The release has no complete ' + profileName + ' firmware. Nothing was written.');
   }
+  const chipName = profileChip(manifest, profile);
+  const chip = CHIPS[chipName];
+  if (!chip) throw new Error('This page cannot write ' + chipName + ' firmware. Nothing was written.');
   const base = release.manifest_url.slice(0, release.manifest_url.lastIndexOf('/') + 1);
   const files = [];
   for (const part of [...parts].sort((a, b) => parseInt(a.offset, 16) - parseInt(b.offset, 16))) {
     const address = parseInt(part.offset, 16);
     if (address >= 0x9000 && address < 0x10000) throw new Error('The release would overwrite the settings. Nothing was written.');
+    if (part.role === 'bootloader' && address !== chip.bootloader) {
+      throw new Error('The ' + chip.label + ' bootloader is not at 0x' + chip.bootloader.toString(16) + '. Nothing was written.');
+    }
     setStatus('Downloading ' + part.role + ' (' + part.size + ' bytes)…');
     const download = await fetch(base + encodeURIComponent(part.file), { credentials: 'same-origin' });
     if (!download.ok) throw new Error(part.file + ' could not be downloaded (' + download.status + ').');
@@ -146,7 +175,7 @@ async function releaseFiles(release, profileName) {
     }
     files.push({ data, address, role: part.role });
   }
-  return { manifest, files };
+  return { manifest, files, chip };
 }
 
 async function flash() {
@@ -164,18 +193,21 @@ async function flash() {
   setProgress(0, 0);
   let transport = null;
   try {
-    setStatus('Choose the PRG32 in the browser window.');
+    const expected = CHIPS[profile.chip || 'esp32c6'];
+    setStatus('Choose the PRG32 in the browser window (' + expected.label + ', ' + expected.connector + ').');
     // Asked first, while the click still counts as the user gesture Web Serial needs.
-    const port = await navigator.serial.requestPort({ filters: [ESPRESSIF_USB] });
-    const { manifest, files } = await releaseFiles(release, profile.name);
+    const port = await navigator.serial.requestPort({ filters: expected.usb });
+    const { manifest, files, chip: wanted } = await releaseFiles(release, profile.name);
     log('Release ' + manifest.version + ', profile ' + profile.name + ', ' + files.length + ' parts verified');
 
     transport = new Transport(port, false);
     const terminal = { clean() {}, writeLine(text) { log(text); }, write(text) { if (text.trim()) log(text); } };
     const loader = new ESPLoader({ transport, baudrate: BAUD_RATE, terminal, debugLogging: false });
-    setStatus('Starting the ESP32-C6 bootloader…');
+    setStatus('Starting the ' + wanted.label + ' bootloader…');
     const chip = await loader.main('default_reset');
-    if (!/ESP32-C6/i.test(chip)) throw new Error('This board is a ' + chip + ', not an ESP32-C6. Nothing was written.');
+    if (!new RegExp('^' + wanted.label + '\\b', 'i').test(String(chip))) {
+      throw new Error('This board is a ' + chip + ', not an ' + wanted.label + '. Nothing was written.');
+    }
     if (eraseAll) {
       setStatus('Erasing the whole flash…');
       await loader.eraseFlash();
@@ -183,11 +215,15 @@ async function flash() {
     const total = files.reduce((sum, file) => sum + file.data.length, 0);
     const before = files.map((file, index) => files.slice(0, index).reduce((sum, item) => sum + item.data.length, 0));
     setStatus('Writing the firmware… do not unplug the console.');
+    // The flash settings are 'keep': each release bootloader already carries its profile's
+    // flash settings, and the bytes written must be the bytes whose SHA-256 was checked.
+    // (esptool-js maps '80m' to 0xF for every chip, which is wrong for the ESP32-C6 and
+    // would rewrite the bootloader header; found by PRG32-Construction-Kit on a board.)
     await loader.writeFlash({
       fileArray: files.map(file => ({ data: file.data, address: file.address })),
-      flashMode: manifest.flash.flash_mode || 'dio',
-      flashFreq: manifest.flash.flash_freq || '80m',
-      flashSize: manifest.flash.flash_size || '4MB',
+      flashMode: 'keep',
+      flashFreq: 'keep',
+      flashSize: 'keep',
       eraseAll: false,
       compress: true,
       reportProgress: (index, written, size) => setProgress(before[index] + written * files[index].data.length / size, total),

@@ -5,8 +5,9 @@
 {% block content %}
 <section class="usb-panel" id="firmwareFlash" aria-labelledby="firmwareTitle">
   <h1 id="firmwareTitle">Update the PRG32 firmware over USB</h1>
-  <p>Write an official PRG32 firmware release onto an ESP32-C6 console from this page. Connect the console's
-     <strong>USB</strong> connector (not UART) to this computer and use Chrome or Edge. Only the bootloader, the
+  <p>Write an official PRG32 firmware release onto an ESP32-C6 or ESP32-P4 console from this page. Connect the
+     console to this computer, an ESP32-C6 by its <strong>USB</strong> connector (not UART), the ESP32-P4 DEV-KIT by
+     its <strong>USB-UART</strong> connector, and use Chrome or Edge. Only the bootloader, the
      partition table and the firmware are written: the console keeps its Wi-Fi settings, its joystick calibration,
      the cartridges in its eight slots and its scores.</p>
   <p class="usb-note" id="firmwareUnsupported" hidden>This browser cannot reach USB devices. Open this page in Chrome
@@ -21,6 +22,7 @@
     </label>
   </div>
   <p id="firmwareDetails" class="usb-note"></p>
+  <p id="firmwareNote" class="usb-note" hidden></p>
   <p id="firmwareWarning" class="usb-status error" role="alert" hidden></p>
 
   <label class="usb-confirm"><input type="checkbox" id="firmwareConfirm"> The pin profile matches how this console is
