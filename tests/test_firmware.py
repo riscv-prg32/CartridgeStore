@@ -48,6 +48,37 @@ def release_files(tag: str = "v1.8.0") -> dict[str, bytes]:
     return files
 
 
+def release_files_1_1(tag: str = "v1.9.0") -> dict[str, bytes]:
+    """A v1.9.0-style release: the 1.0 manifest (ESP32-C6 only) and the 1.1 manifest (every chip)."""
+    files: dict[str, bytes] = {}
+    profiles = []
+    for profile, chip, bootloader, flash_size in (("breadboard1", "esp32c6", "0x0", "4MB"),
+                                                   ("p4devkit1", "esp32p4", "0x2000", "16MB"),
+                                                   ("future1", "esp32s9", "0x0", "4MB")):
+        entries = []
+        for role, offset in (("bootloader", bootloader), ("partition-table", "0x8000"), ("app", "0x10000")):
+            name = f"prg32-firmware-{tag}-{chip}-{profile}-{role}.bin"
+            files[name] = f"{role} {profile}".encode() * 10
+            entries.append({"role": role, "offset": offset, "file": name, "size": len(files[name]),
+                            "sha256": hashlib.sha256(files[name]).hexdigest()})
+        entry = {"name": profile, "chip": chip, "description": f"{profile} wiring", "parts": entries,
+                 "flash": {"flash_mode": "dio", "flash_size": flash_size, "flash_freq": "80m"}}
+        if chip == "esp32p4":
+            entry["note"] = "Connect the DEV-KIT's USB-UART port."
+        profiles.append(entry)
+    common = {"version": tag, "abi": {"major": 1, "minor": 17, "hash": "0xfe1f7da3"},
+              "preserves": ["nvs", "cart0", "cart7", "scores", "saves"]}
+    files["prg32-firmware-1.1.json"] = json.dumps({
+        "format": "prg32-firmware-release-1.1", "chips": ["esp32c6", "esp32p4", "esp32s9"], **common,
+        "profiles": profiles}).encode()
+    c6 = [{key: value for key, value in profile.items() if key not in ("chip", "flash")}
+          for profile in profiles if profile["chip"] == "esp32c6"]
+    files["prg32-firmware.json"] = json.dumps({
+        "format": "prg32-firmware-release-1.0", "chip": "esp32c6", **common,
+        "flash": {"flash_mode": "dio", "flash_size": "4MB", "flash_freq": "80m"}, "profiles": c6}).encode()
+    return files
+
+
 class FakeGitHub:
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = files
@@ -175,3 +206,90 @@ def test_the_page_checks_digests_keeps_settings_and_never_touches_reset_lines() 
     assert "setDTR" not in CONTROLLER and "setRTS" not in CONTROLLER and "setSignals" not in CONTROLLER
     assert "usbVendorId: 0x303a, usbProductId: 0x1001" in CONTROLLER
     assert "fetch('https://" not in CONTROLLER and "github.com/riscv-prg32/PRG32/releases/download" not in CONTROLLER
+
+
+def client_for(tmp_path, files: dict[str, bytes], tag: str = "v1.9.0"):
+    github = FakeGitHub(files)
+    download = f"https://github.com/riscv-prg32/PRG32/releases/download/{tag}/"
+    github.listing[0] = {"tag_name": tag, "name": f"PRG32 firmware {tag}", "published_at": "2026-12-07T21:40:53Z",
+                         "draft": False, "prerelease": False,
+                         "assets": [{"name": name, "browser_download_url": download + name} for name in files]}
+
+    def fetch(url: str, accept: str) -> bytes:
+        github.calls.append(url)
+        if url == API:
+            return json.dumps(github.listing).encode()
+        if url.startswith(download):
+            return files[url[len(download):]]
+        raise AssertionError(f"unexpected fetch {url}")
+
+    app = create_app({"TESTING": True, "DATA_DIR": str(tmp_path / "data"), "FIRMWARE_FETCHER": fetch})
+    return app.test_client(), github
+
+
+def test_a_release_with_format_1_1_offers_the_esp32p4(tmp_path) -> None:
+    client, github = client_for(tmp_path, release_files_1_1())
+    answer = client.get("/api/firmware/releases").get_json()
+    assert "prg32-firmware-release-1.1" in answer["formats"] and answer["chips"] == ["esp32c6", "esp32p4"]
+    release = answer["releases"][0]
+    assert release["format"] == "prg32-firmware-release-1.1"
+    assert release["manifest_url"] == "/api/firmware/releases/v1.9.0/prg32-firmware-1.1.json"
+    assert release["chips"] == ["esp32c6", "esp32p4"]
+    # The profile for a chip the Store cannot flash is not offered (format 1.1 host rule).
+    assert [(item["name"], item["chip"]) for item in release["profiles"]] == [
+        ("breadboard1", "esp32c6"), ("p4devkit1", "esp32p4")]
+    assert release["profiles"][1]["note"] == "Connect the DEV-KIT's USB-UART port."
+    manifest = client.get(release["manifest_url"]).get_json()
+    assert manifest["profiles"][1]["flash"]["flash_size"] == "16MB"
+    name = "prg32-firmware-v1.9.0-esp32p4-p4devkit1-bootloader.bin"
+    part = client.get(f"/api/firmware/releases/v1.9.0/{name}")
+    assert part.status_code == 200 and part.data == release_files_1_1()[name]
+    assert not any(call.endswith("/prg32-firmware.json") for call in github.calls)
+    # Parts of a profile that is not offered are not served.
+    assert client.get("/api/firmware/releases/v1.9.0/prg32-firmware-v1.9.0-esp32s9-future1-app.bin").status_code == 404
+
+
+def test_the_format_1_0_manifest_of_a_new_release_is_still_served(tmp_path) -> None:
+    client, _ = client_for(tmp_path, release_files_1_1())
+    manifest = client.get("/api/firmware/releases/v1.9.0/prg32-firmware.json").get_json()
+    assert manifest["format"] == "prg32-firmware-release-1.0"
+    # Each profile now carries the manifest's chip and flash, as a 1.1 profile does.
+    assert [(item["name"], item["chip"], item["flash"]["flash_size"]) for item in manifest["profiles"]] == [
+        ("breadboard1", "esp32c6", "4MB")]
+
+
+def test_an_esp32p4_bootloader_at_the_esp32c6_offset_is_rejected(tmp_path) -> None:
+    files = release_files_1_1()
+    manifest = json.loads(files["prg32-firmware-1.1.json"])
+    manifest["profiles"][1]["parts"][0]["offset"] = "0x0"
+    files["prg32-firmware-1.1.json"] = json.dumps(manifest).encode()
+    client, _ = client_for(tmp_path, files)
+    assert client.get("/api/firmware/releases").get_json()["releases"] == []
+
+
+def test_a_local_folder_with_a_format_1_1_release(tmp_path) -> None:
+    folder = tmp_path / "firmware" / "v1.9.0"
+    folder.mkdir(parents=True)
+    for name, data in release_files_1_1().items():
+        if name != "prg32-firmware.json":
+            (folder / name).write_bytes(data)
+
+    def no_network(url: str, accept: str) -> bytes:
+        raise AssertionError("the local folder must be used")
+
+    app = create_app({"TESTING": True, "DATA_DIR": str(tmp_path / "data"),
+                      "FIRMWARE_DIR": str(tmp_path / "firmware"), "FIRMWARE_FETCHER": no_network})
+    client = app.test_client()
+    release = client.get("/api/firmware/releases").get_json()["releases"][0]
+    assert release["chips"] == ["esp32c6", "esp32p4"]
+    assert client.get("/api/firmware/releases/v1.9.0/prg32-firmware.json").status_code == 404
+    name = "prg32-firmware-v1.9.0-esp32p4-p4devkit1-app.bin"
+    assert client.get(f"/api/firmware/releases/v1.9.0/{name}").status_code == 200
+
+
+def test_the_page_reads_both_formats_and_offers_each_chip_its_own_port() -> None:
+    assert "'prg32-firmware-release-1.0', 'prg32-firmware-release-1.1'" in CONTROLLER
+    assert "usbVendorId: 0x1a86, usbProductId: 0x55d3" in CONTROLLER  # WCH CH343, ESP32-P4 DEV-KIT
+    assert "requestPort({ filters: expected.usb })" in CONTROLLER
+    assert "flashFreq: 'keep'" in CONTROLLER and "manifest.flash" not in CONTROLLER
+    assert "firmwareNote" in CONTROLLER
