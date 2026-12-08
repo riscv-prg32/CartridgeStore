@@ -4,7 +4,7 @@
 // CartridgeStore static/js/prg32_usb_protocol.js must stay byte-identical.
 // Contract: PRG32 docs/software/usb_protocol.md (wire format) and
 // docs/software/web_usb_deployment.md (browser rules).
-export const CLIENT_VERSION = '2026-10-29';
+export const CLIENT_VERSION = '2026-12-08';
 
 export const MESSAGE = Object.freeze({
   HELLO: 0x01, UPLOAD_BEGIN: 0x02, UPLOAD_DATA: 0x03, UPLOAD_END: 0x04,
@@ -15,8 +15,13 @@ export const PROTOCOL = 'prg32-io-1.0';
 // Header flag bit 0: final chunk on replies, restart on PERFORMANCE_GET requests.
 export const FLAG_FINAL = 0x0001;
 export const FLAG_RESTART = 0x0001;
-// Espressif USB Serial/JTAG, the ESP32-C6 native USB connector.
-export const USB_FILTERS = Object.freeze([{ usbVendorId: 0x303a, usbProductId: 0x1001 }]);
+// The ports a PRG32 speaks prg32-io-1.0 on: Espressif USB Serial/JTAG, the ESP32-C6 native USB
+// connector, and the WCH CH343 USB-UART bridge of the ESP32-P4 DEV-KIT (UART0; PRG32
+// docs/hardware/profiles/p4devkit1.md). The same portable cartridges run on both.
+export const USB_FILTERS = Object.freeze([
+  { usbVendorId: 0x303a, usbProductId: 0x1001 },
+  { usbVendorId: 0x1a86, usbProductId: 0x55d3 }
+]);
 export const SLOT_NAMES = Object.freeze(['cart0', 'cart1', 'cart2', 'cart3', 'cart4', 'cart5', 'cart6', 'cart7']);
 export const SLOT_SIZE = 128 * 1024;
 
@@ -181,7 +186,8 @@ export class ProtocolSession {
   }
 
   // The DTR and RTS lines are left exactly as the browser sets them at open.
-  // Changing them one at a time resets an ESP32-C6 (usb_protocol.md#modem-control-lines).
+  // Changing them one at a time resets an ESP32-C6, and the ESP32-P4 DEV-KIT through its
+  // CH343 bridge (usb_protocol.md#modem-control-lines).
   async open() {
     await this.port.open({ baudRate: 115200, bufferSize: 32768 });
     this.writer = this.port.writable.getWriter();

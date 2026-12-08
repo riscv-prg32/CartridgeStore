@@ -72,6 +72,7 @@ def test_the_usb_client_is_the_shared_copy_and_never_touches_reset_lines() -> No
         assert kit_copy.read_text(encoding="utf-8") == CLIENT
     assert "setSignals" not in CLIENT.split("export class ProtocolSession")[1]
     assert "setSignals" not in CONTROLLER
-    assert "usbVendorId: 0x303a, usbProductId: 0x1001" in CLIENT
+    assert "usbVendorId: 0x303a, usbProductId: 0x1001" in CLIENT      # ESP32-C6 USB Serial/JTAG
+    assert "usbVendorId: 0x1a86, usbProductId: 0x55d3" in CLIENT      # ESP32-P4 DEV-KIT CH343 bridge
     assert "cartridgeProblems(info, capabilities, command)" in CONTROLLER
     assert "crypto.subtle.digest('SHA-256', data)" in CONTROLLER
