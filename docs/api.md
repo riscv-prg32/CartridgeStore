@@ -405,7 +405,7 @@ Rules, as in the reference server:
 
 - `signature`: 1–47 characters from letters, digits, `_`, `-`, `.`, `:`.
   Rooms are isolated by exact signature.
-- `platform` is one of `esp32c6`, `qemu`, `prg32-qt`, `prg-ios`; any other
+- `platform` is one of `esp32c6`, `esp32p4`, `qemu`, `prg32-qt`, `prg-ios`; any other
   value becomes `unknown`. `device_id` (1–128 characters) is source material
   only: the relay returns `base64url(HMAC-SHA-256(secret, platform NUL
   device_id))[0:22]` and never stores, logs or relays the raw value. A join

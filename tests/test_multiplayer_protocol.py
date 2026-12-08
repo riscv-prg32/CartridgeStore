@@ -61,6 +61,18 @@ def test_same_installation_same_device_id_new_connection_id() -> None:
     assert other[0]["device_id"] != first[0]["device_id"]
 
 
+def test_esp32p4_boards_keep_their_own_platform() -> None:
+    # Mirrors PRG32-Multiplayer-Server test/protocol.test.js: the ESP32-P4
+    # firmware joins as esp32p4 (PRG32_PORT_BOARD_PLATFORM).
+    hub = MultiplayerHub(device_id_secret=b"secret")
+    _, p4 = joined(hub, platform="esp32p4", device_id="0123456789ab")
+    _, c6 = joined(hub, platform="esp32c6", device_id="0123456789ab")
+    assert p4[0]["platform"] == "esp32p4"
+    assert p4[0]["device_id"] != c6[0]["device_id"]
+    _, unknown = joined(hub, platform="esp32p5", device_id="0123456789ab")
+    assert unknown[0]["platform"] == "unknown"
+
+
 def test_legacy_join_gets_connection_only_identity() -> None:
     hub = MultiplayerHub()
     _, messages = joined(hub, platform="amiga", player_id=7)
