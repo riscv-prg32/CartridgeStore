@@ -13,17 +13,19 @@ the wire format is its
 
 ## For students and teachers
 
-1. Connect the PRG32's **USB** connector (not **UART**) to the computer with a
-   data cable. The console must be switched on and running PRG32 firmware from
-   October 2026 or newer.
+1. Connect the PRG32 to the computer with a data cable: an ESP32-C6 by its
+   **USB** connector (not **UART**), the ESP32-P4 DEV-KIT by its **USB-UART**
+   connector (its WCH CH343 bridge). The console must be switched on and
+   running PRG32 firmware from October 2026 or newer (v1.9.0 or newer on the
+   ESP32-P4).
 2. Open the game page in **Chrome** or **Edge**.
 3. Choose a slot (`cart0` to `cart7`) and whether the PRG32 should **store** the
    cartridge and return to setup, or **run** it at once.
 4. Tick **Replace what is in this slot**. The console erases that slot when
    the transfer starts.
 5. Press **Connect and install over USB** and pick the PRG32 in the browser's
-   window. The browser lists only ESP32-C6 USB devices, and remembers the one
-   you allowed.
+   window. The browser lists only ESP32-C6 USB devices and ESP32-P4
+   DEV-KIT bridges, and remembers the one you allowed.
 
 The console shows the cartridge name, the slot and a progress bar. A 22 KB
 cartridge takes about two seconds. The page reports

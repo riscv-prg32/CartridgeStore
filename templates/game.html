@@ -76,7 +76,8 @@
          data-game="{{ game.id }}" data-version="{{ game.selected_version }}" data-title="{{ game.title }}"
          data-sha256="{{ usb_variant.sha256 or '' }}" data-size="{{ usb_variant.size }}">
   <h2 id="usbInstallTitle">Install on a PRG32 over USB</h2>
-  <p>Connect the console's <strong>USB</strong> connector (not UART) to this computer and use Chrome or Edge.
+  <p>Connect the console to this computer, an ESP32-C6 by its <strong>USB</strong> connector (not UART), the
+     ESP32-P4 DEV-KIT by its <strong>USB-UART</strong> connector, and use Chrome or Edge.
      The PRG32 keeps running its firmware: it shows the cartridge name, the slot and the progress, checks the
      cartridge, and changes no other slot.</p>
   <p class="usb-note" id="usbUnsupported" hidden>This browser cannot reach USB devices. Open this page in Chrome or
