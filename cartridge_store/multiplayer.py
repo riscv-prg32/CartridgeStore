@@ -45,7 +45,7 @@ from .auth import (
 
 PROTOCOL = "prg32-multiplayer-1.0"
 SIGNATURE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,47}$")
-PLATFORMS = frozenset({"esp32c6", "qemu", "prg32-qt", "prg-ios"})
+PLATFORMS = frozenset({"esp32c6", "esp32p4", "qemu", "prg32-qt", "prg-ios"})
 UINT32_MAX = 0xFFFFFFFF
 DEFAULT_MAX_MESSAGE_BYTES = 1024
 DEFAULT_MAX_MESSAGES_PER_SECOND = 40
@@ -243,7 +243,7 @@ class MultiplayerHub:
                     "type": "error",
                     "code": "unauthorized",
                     "error": ERROR_TEXT["unauthorized"],
-                    "user": peer.principal.as_dict(),
+                    "user": peer.principal.public_dict(),
                 }
             )
             return

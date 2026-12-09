@@ -47,6 +47,15 @@ Account email and login username are private. Public response fields such as
 safe public handle. Existing email-based profile URLs remain available only to
 that account and administrators during migration; anonymous requests receive a
 not-found response.
+
+`GET /api/me` is the signed-in user's own view. Its `username` is the private
+account username, the one shared with a linked PRG32-Construction-Kit over
+single sign-on; `public_handle` (also in `name`) is the public display name.
+Other people only ever see `public_handle`. While the user still has to
+acknowledge the current privacy notice, `/api/me` answers with
+`"privacy_notice_pending": true` and other `/api/` routes answer `403` with
+`"code": "privacy_notice_required"` instead of redirecting. A `POST` to an
+`/api/` route without a signed-in session or a Bearer token answers `401`.
 | `GET` | `/auth/me` | Current user JSON |
 | `GET` | `/auth/tokens` | List your Bearer tokens or open the token manager |
 | `POST` | `/auth/tokens` | Create a Bearer token |
@@ -405,7 +414,7 @@ Rules, as in the reference server:
 
 - `signature`: 1–47 characters from letters, digits, `_`, `-`, `.`, `:`.
   Rooms are isolated by exact signature.
-- `platform` is one of `esp32c6`, `qemu`, `prg32-qt`, `prg-ios`; any other
+- `platform` is one of `esp32c6`, `esp32p4`, `qemu`, `prg32-qt`, `prg-ios`; any other
   value becomes `unknown`. `device_id` (1–128 characters) is source material
   only: the relay returns `base64url(HMAC-SHA-256(secret, platform NUL
   device_id))[0:22]` and never stores, logs or relays the raw value. A join

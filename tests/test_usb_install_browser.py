@@ -81,7 +81,8 @@ def test_a_visitor_installs_a_cartridge_over_usb(chromium, live_store) -> None:
     assert wait_for_status(page, "ok") == "cart4 holds USB Game. The PRG32 is back in setup."
     stored = bytes(page.evaluate("Array.from(window.__fakeSerial.port.device.slots.cart4)"))
     assert stored == live_store["cartridge"]
-    assert page.evaluate("window.__fakeSerial.requestPortFilters") == [{"usbVendorId": 0x303A, "usbProductId": 0x1001}]
+    assert page.evaluate("window.__fakeSerial.requestPortFilters") == [
+        {"usbVendorId": 0x303A, "usbProductId": 0x1001}, {"usbVendorId": 0x1A86, "usbProductId": 0x55D3}]
     assert page.evaluate("window.__fakeSerial.port.device.setSignalsCalls") == 0
     assert page.evaluate("document.getElementById('usbProgress').value") == 100
     assert page.is_disabled("#usbInstallStart") and not page.is_checked("#usbConfirm")

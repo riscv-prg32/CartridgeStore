@@ -67,18 +67,19 @@ def test_email_is_not_exposed_as_public_identity(tmp_path) -> None:
     user = app.test_client()
     register(user, "student@example.test")
     me = user.get("/api/me").get_json()["user"]
-    assert me["username"].startswith("player-")
-    assert "@" not in me["username"]
+    assert me["public_handle"].startswith("player-")
+    assert "@" not in me["public_handle"]
+    assert me["name"] == me["public_handle"]
 
     assert user.post(
         "/api/scores", json={"game": "pong", "player": "Ada", "score": 7}
     ).status_code == 200
     public = app.test_client()
     scores = public.get("/api/scores").get_json()
-    assert scores[0]["submitted_by"] == me["username"]
+    assert scores[0]["submitted_by"] == me["public_handle"]
     assert "student@example.test" not in public.get("/api/scores").text
     assert public.get("/users/student@example.test").status_code == 404
-    assert public.get(f"/users/{me['username']}").status_code == 200
+    assert public.get(f"/users/{me['public_handle']}").status_code == 200
 
 
 def test_existing_email_username_gets_safe_public_handle(tmp_path) -> None:
@@ -105,12 +106,12 @@ def test_erasure_anonymises_reviewer_and_catalog_publisher(tmp_path) -> None:
         db = get_db()
         db.execute(
             "INSERT INTO cartridge_submissions(game_id, version, status, reviewed_by_user_id, reviewed_by, metadata_json, architectures_json) VALUES ('game', '1', 'verified', ?, ?, '{}', '[]')",
-            (me["id"], me["username"]),
+            (me["id"], me["public_handle"]),
         )
         db.commit()
     store = GameStore(data_dir)
     store.save_index({
-        "games": {"game": {"id": "game", "publisher": me["username"], "latest_version": "1", "versions": {"1": {"version": "1", "published_by": me["username"], "metadata": {}, "architectures": {}}}}}
+        "games": {"game": {"id": "game", "publisher": me["public_handle"], "latest_version": "1", "versions": {"1": {"version": "1", "published_by": me["public_handle"], "metadata": {}, "architectures": {}}}}}
     })
 
     response = user.post(
