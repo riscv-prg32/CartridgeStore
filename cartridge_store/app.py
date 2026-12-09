@@ -27,6 +27,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from werkzeug.security import generate_password_hash
@@ -661,6 +662,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "ok": True,
                 "auth_enabled": auth_is_configured(),
                 "user": current_principal().as_dict(),
+                "privacy_notice_pending": bool(session.get("privacy_notice_pending")),
                 "sso": {"enabled": sso.enabled(), "abi": sso.protocol.SSO_ABI},
             }
         )

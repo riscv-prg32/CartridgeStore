@@ -243,7 +243,7 @@ class MultiplayerHub:
                     "type": "error",
                     "code": "unauthorized",
                     "error": ERROR_TEXT["unauthorized"],
-                    "user": peer.principal.as_dict(),
+                    "user": peer.principal.public_dict(),
                 }
             )
             return
