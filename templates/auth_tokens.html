@@ -3,7 +3,7 @@
 {% block content %}
 <section class="auth-panel token-manager">
   <h1>Publication tokens</h1>
-  <p>Create a token for command-line tools that submit cartridge packages. Tokens use your account and can be revoked at any time.</p>
+  <p>Create a token for command-line tools that submit cartridge packages. Tokens use your account, expire after the days you choose (at most 365), and can be revoked at any time.</p>
 
   {% if created_token %}
   <div class="token-secret" role="status">
@@ -14,6 +14,7 @@
 
   <form method="post" action="/auth/tokens">
     <label>Token label<input name="label" maxlength="80" placeholder="Development laptop" required></label>
+    <label>Expires after (days)<input name="expires_in_days" type="number" min="1" max="365" value="180" required></label>
     <button type="submit">Create token</button>
   </form>
 </section>
@@ -23,7 +24,7 @@
   {% if tokens %}
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Label</th><th>Created</th><th>Last used</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Label</th><th>Created</th><th>Last used</th><th>Expires</th><th>Actions</th></tr></thead>
       <tbody>
       {% for token in tokens %}
         <tr>
@@ -35,6 +36,7 @@
           </td>
           <td>{{ token.created_at }}</td>
           <td>{{ token.last_used or "Never" }}</td>
+          <td>{{ token.expires_at or "Never" }}</td>
           <td>
             <form method="post" action="/auth/tokens/{{ token.id }}/revoke" onsubmit="return confirm('Revoke this token?');">
               <button type="submit" class="danger">Revoke</button>

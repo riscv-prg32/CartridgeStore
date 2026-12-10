@@ -504,6 +504,7 @@ def test_logged_in_developer_can_manage_publication_tokens(tmp_path) -> None:
             "label": "Build machine",
             "created_at": listed.get_json()["tokens"][0]["created_at"],
             "last_used": "",
+            "expires_at": created.get_json()["expires_at"],
         }
     ]
     assert token_value not in listed.get_data(as_text=True)

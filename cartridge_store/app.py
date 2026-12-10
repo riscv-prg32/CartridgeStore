@@ -52,7 +52,7 @@ from .mdns import register_mdns
 from .metrics import register_metrics_routes
 from .multiplayer import PROTOCOL as MULTIPLAYER_PROTOCOL, register_multiplayer_routes
 from .privacy import erase_user, register_privacy_routes
-from .review import create_submission, register_review_routes
+from .review import DuplicateVersionError, create_submission, register_review_routes
 from .scores import register_score_routes
 from .settings import DEFAULT_SETTINGS, get_setting, register_settings, set_setting, theme_contrast_warnings
 from . import sso
@@ -185,6 +185,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     register_firmware_routes(app)
     register_mdns(app)
 
+    @app.errorhandler(DuplicateVersionError)
+    def handle_duplicate_version(exc: DuplicateVersionError):
+        if request.path.startswith("/api/"):
+            return jsonify({"ok": False, "error": str(exc), "code": exc.code}), 409
+        return render_template("error.html", error=str(exc)), 409
+
     @app.errorhandler(StoreError)
     @app.errorhandler(fmt.CartridgeFormatError)
     @app.errorhandler(fmt.MetadataValidationError)
@@ -256,8 +262,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @login_required
     def publish_page_post():
         result = publish_request(store)
-        flash(f"Package uploaded for editor review as submission #{result['submission_id']}.")
-        log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
+        if result.get("duplicate"):
+            flash(f"These files were already uploaded as submission #{result['submission_id']}; nothing new was stored.")
+        else:
+            flash(f"Package uploaded for editor review as submission #{result['submission_id']}.")
+            log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
         return redirect(url_for("publish_page"))
 
     @app.get("/setup")
@@ -765,7 +774,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def api_publish():
         result = publish_request(store)
         result["legacy_endpoint"] = True
-        log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
+        if not result.get("duplicate"):
+            log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
         return jsonify(result)
 
     @app.post("/api/publish/bundle")
@@ -775,7 +785,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if request.content_length is not None and request.content_length > limit:
             return jsonify({"ok": False, "error": "bundle upload is too large"}), 413
         result = publish_bundle_request(store)
-        log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
+        if not result.get("duplicate"):
+            log_event("review", "submission.received", f"Submission #{result['submission_id']}: {result['id']} {result['version']}")
         return jsonify(result)
 
     return app
@@ -1010,12 +1021,13 @@ def publish_bundle_request(store: GameStore) -> dict[str, Any]:
     except zipfile.BadZipFile as exc:
         raise StoreError("bundle must be a valid zip file") from exc
 
-    submission = create_submission(prepared, preview=preview)
+    submission = create_submission(prepared, preview=preview, store=store)
     manifest = prepared[0]["manifest"]
     return {
-        "status": "pending",
+        "status": "published" if submission["status"] == "verified" else "pending",
         "ok": True,
-        "review_required": True,
+        "review_required": submission["status"] == "pending",
+        "duplicate": bool(submission.get("duplicate")),
         "submission_id": submission["id"],
         "id": manifest["id"],
         "version": manifest["version"],

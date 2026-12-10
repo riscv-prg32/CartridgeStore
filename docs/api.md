@@ -73,8 +73,15 @@ Create a token:
 curl -X POST http://host:5080/auth/tokens \
   -b cookies.txt -c cookies.txt \
   -H 'Content-Type: application/json' \
-  -d '{"label":"board"}'
+  -d '{"label":"board","expires_in_days":90}'
 ```
+
+A token expires: `expires_in_days` is a whole number from 1 to 365 (default 180),
+and the answer and `GET /auth/tokens` give its `expires_at` (UTC). A request with
+an expired token is refused like one with a revoked token: `401`, with
+`"code": "token_expired"` and the error `API token has expired`. Make a new token
+and revoke the old one. Tokens made before tokens expired get 180 days from the
+day the Store is upgraded.
 
 Use it:
 
@@ -260,6 +267,7 @@ the public catalog until an editor verifies it:
 {
   "status": "pending",
   "review_required": true,
+  "duplicate": false,
   "submission_id": 7,
   "id": "org.example.game",
   "version": "1.0.0",
@@ -270,6 +278,22 @@ the public catalog until an editor verifies it:
 ```
 
 Errors return status `400` with an `error` string.
+
+**One set of files per id and version.** A cartridge id and version that is
+already published, or waiting for review, accepts only the same files again:
+
+- The same files (the same cartridges, metadata, icon and preview; how they are
+  zipped does not matter) answer `200` with `"duplicate": true` and the earlier
+  `submission_id`. Its `status` is `pending`, or `published` once an editor
+  verified it. Nothing new is stored.
+- Other files answer `409` with `"code": "duplicate_version"`: give the
+  cartridge a new version. Approving them would have replaced the published
+  files.
+- A rejected submission does not count. A version published without a
+  submission (no record of its files) takes no upload at all.
+- An editor cannot verify a pending submission for a version that is already
+  published (`409`, `duplicate_version`); such a submission can only come from
+  a Store older than this rule.
 
 Minimal curl:
 
