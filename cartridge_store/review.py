@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -12,7 +13,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from . import prg32_format as fmt
 from .auth import Principal, current_principal, editor_required
-from .database import get_db, init_schema_once
+from .database import add_column_if_missing, get_db, init_schema_once
 from .logs import log_event
 from .store import PREVIEW_FILENAME, GameStore, StoreError, is_mp4, safe_game_id, safe_version
 
@@ -52,7 +53,57 @@ EDITABLE_METADATA_FIELDS = {
 def init_review_db() -> None:
     db = get_db()
     db.executescript(REVIEW_SCHEMA)
+    # What was uploaded (bundle_digest): the same id and version is accepted again only with these files.
+    add_column_if_missing(db, "cartridge_submissions", "bundle_digest", "TEXT")
     db.commit()
+
+
+class DuplicateVersionError(StoreError):
+    """An id and version already published or waiting for review, with other files (409 duplicate_version)."""
+
+    code = "duplicate_version"
+
+
+def bundle_digest(prepared: list[dict[str, Any]], preview: bytes | None) -> str:
+    """The uploaded content: every architecture's cartridge file and the preview video.
+
+    The cartridge files carry the metadata, so a changed title is a changed digest. Packing the
+    same files into a new zip gives the same digest.
+    """
+    content = {
+        "architectures": {item["architecture"]: hashlib.sha256(item["image"]).hexdigest() for item in prepared},
+        "preview": hashlib.sha256(preview).hexdigest() if preview is not None else None,
+    }
+    return hashlib.sha256(_json(content).encode("utf-8")).hexdigest()
+
+
+def _refuse_duplicate(game_id: str, version: str) -> None:
+    raise DuplicateVersionError(
+        f"{game_id} {version} is already published or waiting for review with other files; "
+        "upload these files as a new version"
+    )
+
+
+def _earlier_upload(game_id: str, version: str, digest: str, store: GameStore | None) -> dict[str, Any] | None:
+    """The submission this upload repeats, None for a new version; refuses the same version with other files."""
+    rows = get_db().execute(
+        """
+        SELECT id, bundle_digest FROM cartridge_submissions
+        WHERE game_id = ? AND version = ? AND status IN ('pending', 'verified')
+        ORDER BY id
+        """,
+        (game_id, version),
+    ).fetchall()
+    for row in rows:
+        if row["bundle_digest"] == digest:
+            return load_submission(int(row["id"]))
+    if rows:
+        _refuse_duplicate(game_id, version)
+    if store is not None:
+        game = store.load_index().get("games", {}).get(game_id)
+        if isinstance(game, dict) and version in game.get("versions", {}):
+            _refuse_duplicate(game_id, version)
+    return None
 
 
 def _data_dir() -> Path:
@@ -69,19 +120,32 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def create_submission(prepared: list[dict[str, Any]], preview: bytes | None = None) -> dict[str, Any]:
+def create_submission(
+    prepared: list[dict[str, Any]],
+    preview: bytes | None = None,
+    store: GameStore | None = None,
+) -> dict[str, Any]:
+    """A new pending submission; the same files again give the earlier one back (``duplicate``).
+
+    An id and version already published or pending with other files is refused
+    (DuplicateVersionError): approving it would replace that version's published files.
+    """
     if not prepared:
         raise StoreError("bundle did not contain any cartridge variants")
     metadata = _common_metadata(prepared)
+    digest = bundle_digest(prepared, preview)
+    earlier = _earlier_upload(metadata["id"], metadata["version"], digest, store)
+    if earlier is not None:
+        return {**earlier, "duplicate": True}
     principal = current_principal()
     db = get_db()
     cursor = db.execute(
         """
         INSERT INTO cartridge_submissions(
             game_id, version, submitted_by_user_id, submitted_by,
-            metadata_json, architectures_json
+            metadata_json, architectures_json, bundle_digest
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             metadata["id"],
@@ -90,6 +154,7 @@ def create_submission(prepared: list[dict[str, Any]], preview: bytes | None = No
             principal.name,
             _json(metadata),
             "[]",
+            digest,
         ),
     )
     submission_id = int(cursor.lastrowid)
@@ -230,6 +295,10 @@ def approve_submission(store: GameStore, submission_id: int, metadata: dict[str,
         raise StoreError("submission is not pending")
 
     metadata = _validated_review_metadata(submission["metadata"], metadata)
+    game = store.load_index().get("games", {}).get(metadata["id"])
+    if isinstance(game, dict) and metadata["version"] in game.get("versions", {}):
+        # A submission from before duplicates were refused must not replace published files.
+        _refuse_duplicate(metadata["id"], metadata["version"])
     prepared = []
     for item in submission["architectures"]:
         path = _data_dir() / item["stored"]

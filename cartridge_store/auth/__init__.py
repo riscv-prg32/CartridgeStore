@@ -35,6 +35,10 @@ from werkzeug.security import generate_password_hash
 from ..database import add_column_if_missing, get_db, init_schema_once
 
 
+# API tokens expire (default 180 days, at most 365). A teacher makes a new one and revokes the old.
+TOKEN_DEFAULT_DAYS = 180
+TOKEN_MAX_DAYS = 365
+
 ROLE_LEVELS = {
     "reader": 0,
     "user": 1,
@@ -63,7 +67,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     token_hash  TEXT    NOT NULL UNIQUE,
     label       TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    last_used   TEXT
+    last_used   TEXT,
+    expires_at  TEXT
 );
 
 CREATE INDEX IF NOT EXISTS users_external_idx
@@ -256,6 +261,9 @@ def init_auth_db() -> None:
     # Changed whenever an account changes; user sync with a Construction Kit keeps the newest.
     add_column_if_missing(db, "users", "updated_at", "TEXT")
     add_column_if_missing(db, "users", "public_handle", "TEXT")
+    add_column_if_missing(db, "api_tokens", "expires_at", "TEXT")
+    # Tokens made before expiry existed get the default lifetime from today, so none stops at once.
+    db.execute("UPDATE api_tokens SET expires_at = ? WHERE expires_at IS NULL", (token_expires_at(TOKEN_DEFAULT_DAYS),))
     _migrate_public_handles(db)
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_public_handle_idx ON users(public_handle)")
     db.execute("INSERT OR IGNORE INTO groups(name) VALUES ('editors')")
@@ -508,13 +516,18 @@ def authenticate_token(token: str, users: Iterable[Principal] | None = None) -> 
     if has_app_context():
         row = get_db().execute(
             """
-            SELECT users.*, api_tokens.id AS token_id
+            SELECT users.*, api_tokens.id AS token_id,
+                   api_tokens.expires_at IS NOT NULL AND api_tokens.expires_at <= datetime('now') AS token_expired
             FROM api_tokens
             JOIN users ON users.id = api_tokens.user_id
             WHERE api_tokens.token_hash = ?
             """,
             (token_hash(token),),
         ).fetchone()
+        if row and row["token_expired"]:
+            # Refused like a revoked token; the 401 says why (code token_expired).
+            g.prg32_token_expired = True
+            return ANONYMOUS
         if row:
             get_db().execute(
                 "UPDATE api_tokens SET last_used = ? WHERE id = ?",
@@ -575,7 +588,10 @@ def _wants_json() -> bool:
 
 def _auth_failure(message: str, status: int) -> Response | tuple[Response, int]:
     if _wants_json():
-        return jsonify({"ok": False, "error": message, "user": current_principal().as_dict()}), status
+        body = {"ok": False, "error": message, "user": current_principal().as_dict()}
+        if status == 401 and getattr(g, "prg32_token_expired", False):
+            body.update({"error": "API token has expired", "code": "token_expired"})
+        return jsonify(body), status
     if status == 401:
         return redirect(url_for("auth_login", next=request.full_path))
     return render_template("error.html", error=message), status
@@ -649,8 +665,8 @@ def _next_url(default: str = "index") -> str:
     return url_for(default)
 
 
-def _token_response(token_id: int, label: str, token: str) -> dict[str, Any]:
-    return {"ok": True, "id": token_id, "label": label, "token": token}
+def _token_response(token_id: int, label: str, token: str, expires_at: str) -> dict[str, Any]:
+    return {"ok": True, "id": token_id, "label": label, "token": token, "expires_at": expires_at}
 
 
 def _token_record(row: Any) -> dict[str, Any]:
@@ -659,13 +675,14 @@ def _token_record(row: Any) -> dict[str, Any]:
         "label": str(row["label"] or "API token"),
         "created_at": str(row["created_at"]),
         "last_used": str(row["last_used"] or ""),
+        "expires_at": str(row["expires_at"] or ""),
     }
 
 
 def _tokens_for_user(user_id: int) -> list[dict[str, Any]]:
     rows = get_db().execute(
         """
-        SELECT id, label, created_at, last_used
+        SELECT id, label, created_at, last_used, expires_at
         FROM api_tokens
         WHERE user_id = ?
         ORDER BY created_at DESC, id DESC
@@ -677,6 +694,24 @@ def _tokens_for_user(user_id: int) -> list[dict[str, Any]]:
 
 def _normalize_email(email: str) -> str:
     return str(email or "").strip().lower()
+
+
+def token_expires_at(days: int) -> str:
+    """The expiry of a token made now, in SQLite's datetime('now') format (UTC)."""
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def token_lifetime_days(value: Any) -> int:
+    """expires_in_days from a token request: default 180, a whole number from 1 to 365."""
+    if value in (None, ""):
+        return TOKEN_DEFAULT_DAYS
+    try:
+        days = int(str(value).strip())
+    except ValueError:
+        raise ValueError("expires_in_days must be a whole number of days") from None
+    if not 1 <= days <= TOKEN_MAX_DAYS:
+        raise ValueError(f"expires_in_days must be from 1 to {TOKEN_MAX_DAYS}")
+    return days
 
 
 def _registration_expires_at() -> str:
@@ -1026,17 +1061,27 @@ def register_auth_routes(app: Flask) -> None:
     def auth_create_token():
         principal = current_principal()
         label = request.form.get("label", "")
+        days_value: Any = request.form.get("expires_in_days")
         if request.is_json:
             data = request.get_json(silent=True) or {}
             label = data.get("label", label)
+            days_value = data.get("expires_in_days", days_value)
         label = str(label or "API token").strip()[:80]
+        try:
+            days = token_lifetime_days(days_value)
+        except ValueError as exc:
+            if request.is_json or _wants_json():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc))
+            return redirect(url_for("auth_tokens"))
+        expires_at = token_expires_at(days)
         token = "prg32_" + secrets.token_urlsafe(32)
         cursor = get_db().execute(
-            "INSERT INTO api_tokens(user_id, token_hash, label) VALUES (?, ?, ?)",
-            (principal.id, token_hash(token), label),
+            "INSERT INTO api_tokens(user_id, token_hash, label, expires_at) VALUES (?, ?, ?, ?)",
+            (principal.id, token_hash(token), label, expires_at),
         )
         get_db().commit()
-        response = _token_response(int(cursor.lastrowid), label, token)
+        response = _token_response(int(cursor.lastrowid), label, token, expires_at)
         if request.is_json or _wants_json():
             return jsonify(response)
         return render_template(
