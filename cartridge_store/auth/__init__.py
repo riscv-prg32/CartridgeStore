@@ -701,17 +701,18 @@ def token_expires_at(days: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def token_lifetime_days(value: Any) -> int:
-    """expires_in_days from a token request: default 180, a whole number from 1 to 365."""
+TOKEN_LIFETIME_ERROR = f"expires_in_days must be a whole number of days from 1 to {TOKEN_MAX_DAYS}"
+
+
+def token_lifetime_days(value: Any) -> int | None:
+    """expires_in_days from a token request: default 180, a whole number from 1 to 365; None if invalid."""
     if value in (None, ""):
         return TOKEN_DEFAULT_DAYS
     try:
         days = int(str(value).strip())
     except ValueError:
-        raise ValueError("expires_in_days must be a whole number of days") from None
-    if not 1 <= days <= TOKEN_MAX_DAYS:
-        raise ValueError(f"expires_in_days must be from 1 to {TOKEN_MAX_DAYS}")
-    return days
+        return None
+    return days if 1 <= days <= TOKEN_MAX_DAYS else None
 
 
 def _registration_expires_at() -> str:
@@ -1067,12 +1068,11 @@ def register_auth_routes(app: Flask) -> None:
             label = data.get("label", label)
             days_value = data.get("expires_in_days", days_value)
         label = str(label or "API token").strip()[:80]
-        try:
-            days = token_lifetime_days(days_value)
-        except ValueError as exc:
+        days = token_lifetime_days(days_value)
+        if days is None:
             if request.is_json or _wants_json():
-                return jsonify({"ok": False, "error": str(exc)}), 400
-            flash(str(exc))
+                return jsonify({"ok": False, "error": TOKEN_LIFETIME_ERROR}), 400
+            flash(TOKEN_LIFETIME_ERROR)
             return redirect(url_for("auth_tokens"))
         expires_at = token_expires_at(days)
         token = "prg32_" + secrets.token_urlsafe(32)
