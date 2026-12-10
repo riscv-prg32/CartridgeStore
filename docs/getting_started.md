@@ -13,8 +13,8 @@ development, classroom demos, and quick service validation.
 ## Clone
 
 ```bash
-git clone https://github.com/riscv-prg32/CartridgeStore.git
-cd CartridgeStore
+git clone https://github.com/riscv-prg32/PRG32-CartridgeStore.git
+cd PRG32-CartridgeStore
 ```
 
 ## Python Virtual Environment
