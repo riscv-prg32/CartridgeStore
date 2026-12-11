@@ -150,8 +150,12 @@ provenance attestations.
 The package name is derived from the repository and is available as:
 
 ```text
-ghcr.io/riscv-prg32/cartridgestore
+ghcr.io/riscv-prg32/prg32-cartridgestore
 ```
+
+Images built before the repository was renamed from `CartridgeStore` to
+`PRG32-CartridgeStore` stay at `ghcr.io/riscv-prg32/cartridgestore`, which
+receives no new versions; point existing deployments at the new name.
 
 The repository's Actions settings must allow read/write workflow permissions
 so the built-in `GITHUB_TOKEN` can publish packages and attestations. Configure
