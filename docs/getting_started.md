@@ -53,6 +53,11 @@ Start the server:
 python app.py
 ```
 
+The server listens on port 5080 on every network interface. Set
+`PRG32_STORE_DEBUG=1` to turn on the Flask debugger while developing: the
+server then listens only on this machine (`127.0.0.1`), because the debugger
+runs any code typed into its browser page.
+
 The server creates a default administrator account:
 
 ```text
