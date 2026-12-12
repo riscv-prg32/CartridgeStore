@@ -1185,4 +1185,4 @@ def _bundle_colophon(manifest: dict[str, Any]) -> dict[str, Any] | None:
 
 
 if __name__ == "__main__":
-    create_app().run(host="127.0.0.1", port=5080, debug=True)
+    create_app().run(host="127.0.0.1", port=5080, debug=os.environ.get("PRG32_STORE_DEBUG") == "1")

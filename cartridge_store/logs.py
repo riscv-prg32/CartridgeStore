@@ -57,7 +57,9 @@ CATEGORIES = ("auth", "admin", "catalog", "review", "privacy", "system")
 PROCESS_LOG_SIZE = 500
 PAGE_SIZE = 50
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Every part has the length limit an address has (local part 64, domain label 63, at most
+# 8 labels), so searching long text stays fast whatever it holds.
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,63}")
 SECRET_RE = re.compile(r"(?i)\b(token|password|secret|key)=[^\s&]+")
 
 
