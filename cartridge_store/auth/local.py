@@ -11,7 +11,8 @@ from ..database import get_db
 from . import ANONYMOUS, Principal, normalize_role, principal_from_row
 
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# The domain is dot-separated labels, none empty: only one way to match, so the check stays fast.
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$")
 
 
 def validate_email_registration(form: Any) -> list[str]:
