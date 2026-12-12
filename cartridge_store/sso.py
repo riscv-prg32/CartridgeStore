@@ -319,10 +319,13 @@ def register_sso_routes(app: Flask) -> None:
     def sso_sync_now():
         try:
             result = full_sync()
-        except Exception as exc:
+        except Exception:
+            # Any error can land here: its details go to the log, not to the page.
+            current_app.logger.exception("User sync with %s failed", peer_url())
+            message = "Sync with the Construction Kit failed; the details are in the log."
             if request.is_json:
-                return jsonify({"ok": False, "error": str(exc)}), 502
-            flash(f"Sync failed: {exc}")
+                return jsonify({"ok": False, "error": message}), 502
+            flash(message)
             return redirect(url_for("admin_users"))
         if request.is_json:
             return jsonify(result)

@@ -17,7 +17,8 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 def validate_email_registration(form: Any) -> list[str]:
     errors: list[str] = []
     email = str(form.get("email", "")).strip()
-    if not EMAIL_RE.fullmatch(email):
+    # An email address is at most 254 characters; checking the length first keeps the regex fast.
+    if len(email) > 254 or not EMAIL_RE.fullmatch(email):
         errors.append("email must be valid")
     return errors
 

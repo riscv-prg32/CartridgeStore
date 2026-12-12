@@ -57,7 +57,9 @@ CATEGORIES = ("auth", "admin", "catalog", "review", "privacy", "system")
 PROCESS_LOG_SIZE = 500
 PAGE_SIZE = 50
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# An address starts where a run of address characters starts (the lookbehind), and its
+# domain is dot-separated labels: the regex then never retries a long run, so it stays fast.
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
 SECRET_RE = re.compile(r"(?i)\b(token|password|secret|key)=[^\s&]+")
 
 

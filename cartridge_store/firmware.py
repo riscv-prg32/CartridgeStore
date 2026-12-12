@@ -81,7 +81,9 @@ def http_fetch(url: str, accept: str) -> bytes:
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https hosts
             return response.read(MAX_PART_BYTES + 1)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise FirmwareError(f"GitHub could not be reached ({exc})") from exc
+        # The network error can name hosts and paths of this server: log it, answer a plain message.
+        current_app.logger.warning("GitHub could not be reached: %s", exc)
+        raise FirmwareError("GitHub could not be reached") from exc
 
 
 def validate_manifest(manifest: Any) -> dict:

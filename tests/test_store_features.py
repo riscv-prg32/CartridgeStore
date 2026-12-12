@@ -160,6 +160,16 @@ def test_log_messages_are_redacted() -> None:
     from cartridge_store.logs import redact
 
     assert redact("mail ada@example.org link /x?token=abc123&y=1") == "mail [email] link /x?token=[redacted]&y=1"
+    assert redact("a.b+c@sub.example.co.uk, x@y.it.") == "[email], [email]."
+    # Long text without an address is left as it is (and quickly: code scanning py/polynomial-redos).
+    assert redact("a" * 100_000) == "a" * 100_000
+
+
+def test_registration_refuses_overlong_email() -> None:
+    from cartridge_store.auth.local import validate_email_registration
+
+    assert validate_email_registration({"email": "ada@example.org"}) == []
+    assert validate_email_registration({"email": "a" * 250 + "@example.org"}) == ["email must be valid"]
 
 
 def test_admin_pages_require_admin(tmp_path) -> None:
